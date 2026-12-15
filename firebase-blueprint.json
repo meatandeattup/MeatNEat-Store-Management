@@ -1,0 +1,621 @@
+{
+  "entities": {
+    "OutletProfile": {
+      "title": "OutletProfile",
+      "description": "Meat N Eat Tirupur franchise profile and takeover configuration.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the outlet owner."
+        },
+        "outletName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the Meat N Eat franchise outlet."
+        },
+        "locationCity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "City and locality of the outlet."
+        },
+        "takeoverDate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date Anbu took over the franchise (2026-06-23)."
+        },
+        "petpoojaRestId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "description": "Petpooja Restaurant ID for webhook matching."
+        },
+        "targetDineInPct": {
+          "type": "number",
+          "description": "Target dine-in share percentage."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "outletName",
+        "locationCity",
+        "takeoverDate",
+        "petpoojaRestId",
+        "targetDineInPct",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SalesBatch": {
+      "title": "SalesBatch",
+      "description": "Normalized sales summary batch from 6-month Excel, Petpooja webhook, Gmail POS reports, or Google Sheets.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["excel", "gmail", "sheets", "petpooja"]
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "periodStart": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "periodEnd": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "totalGross": {
+          "type": "number"
+        },
+        "totalNet": {
+          "type": "number"
+        },
+        "dineInSales": {
+          "type": "number"
+        },
+        "swiggySales": {
+          "type": "number"
+        },
+        "zomatoSales": {
+          "type": "number"
+        },
+        "takeawaySales": {
+          "type": "number"
+        },
+        "rowCount": {
+          "type": "integer"
+        },
+        "topItems": {
+          "type": "array",
+          "description": "Bounded list of top item summary maps (max 40)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "sourceType",
+        "label",
+        "periodStart",
+        "periodEnd",
+        "totalGross",
+        "totalNet",
+        "dineInSales",
+        "swiggySales",
+        "zomatoSales",
+        "takeawaySales",
+        "rowCount",
+        "topItems",
+        "createdAt"
+      ]
+    },
+    "CommissionAudit": {
+      "title": "CommissionAudit",
+      "description": "Swiggy or Zomato settlement and commission deduction record extracted from Gmail or Excel.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["swiggy", "zomato"]
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "grossSales": {
+          "type": "number"
+        },
+        "commissionFee": {
+          "type": "number"
+        },
+        "gstAndTaxes": {
+          "type": "number"
+        },
+        "discountsAndAds": {
+          "type": "number"
+        },
+        "netPayout": {
+          "type": "number"
+        },
+        "effectiveDeductionPct": {
+          "type": "number"
+        },
+        "sourceSubject": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "platform",
+        "periodLabel",
+        "grossSales",
+        "commissionFee",
+        "gstAndTaxes",
+        "discountsAndAds",
+        "netPayout",
+        "effectiveDeductionPct",
+        "sourceSubject",
+        "createdAt"
+      ]
+    },
+    "IndentPlan": {
+      "title": "IndentPlan",
+      "description": "Weekly Saturday franchise indent order for Sunday morning delivery.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "orderDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "deliveryDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "confirmed", "delivered"]
+        },
+        "totalEstimatedCost": {
+          "type": "number"
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "itemLines": {
+          "type": "array",
+          "description": "Bounded list of indent item order lines (max 60)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "orderDate",
+        "deliveryDate",
+        "status",
+        "totalEstimatedCost",
+        "spreadsheetId",
+        "notes",
+        "itemLines",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AgentMessage": {
+      "title": "AgentMessage",
+      "description": "Persistent conversation message between Anbu and Anbu's Arivu agent.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24000
+        },
+        "toolsUsed": {
+          "type": "array",
+          "description": "Bounded list of tool names invoked (max 15)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "role",
+        "content",
+        "toolsUsed",
+        "createdAt"
+      ]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Weekly franchise purchase order / supply invoice synced via file upload or Gmail.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "poNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "orderDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "deliveryDate": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "vendorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["upload", "gmail"]
+        },
+        "sourceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "totalAmount": {
+          "type": "number"
+        },
+        "taxTotal": {
+          "type": "number"
+        },
+        "itemCount": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of PO line items (max 80)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "poNumber",
+        "orderDate",
+        "deliveryDate",
+        "vendorName",
+        "sourceType",
+        "sourceLabel",
+        "totalAmount",
+        "taxTotal",
+        "itemCount",
+        "items",
+        "createdAt"
+      ]
+    },
+    "FoodCostCatalog": {
+      "title": "FoodCostCatalog",
+      "description": "Normalized menu-item food cost and stock item costing catalog imported from Excel/CSV or Google Sheets.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["excel", "sheets"]
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "sheetTab": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "itemCount": {
+          "type": "integer"
+        },
+        "avgFoodCostPct": {
+          "type": "number"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of menu & stock food cost items (max 200)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "label",
+        "sourceType",
+        "spreadsheetId",
+        "sheetTab",
+        "itemCount",
+        "avgFoodCostPct",
+        "items",
+        "createdAt"
+      ]
+    },
+    "MonthlyReport": {
+      "title": "MonthlyReport",
+      "description": "Month-wise manual Owner P&L and operating expense ledger covering gross vs realized income, rent/utilities paid dates, itemized gas/lettuce/bun/oil logs, weekly franchise indents, RK Agency, employee salaries with leaves/OT/incentives/advances, store expenses, marketing, and miscellaneous expenses.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "monthLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "dineInSales": { "type": "number" },
+        "takeawaySales": { "type": "number" },
+        "swiggyNetSales": { "type": "number" },
+        "zomatoNetSales": { "type": "number" },
+        "otherIncome": { "type": "number" },
+        "rentCost": { "type": "number" },
+        "currentBillAmount": { "type": "number" },
+        "currentBillMode": { "type": "string", "enum": ["bi_monthly_paid", "monthly_accrual", "no_bill_this_month"] },
+        "gasCylindersCount": { "type": "number" },
+        "gasCost": { "type": "number" },
+        "waterAndInternetCost": { "type": "number" },
+        "posAndSoftwareCost": { "type": "number" },
+        "lettuceCost": { "type": "number" },
+        "bunBreadCost": { "type": "number" },
+        "otherLocalVeggiesCost": { "type": "number" },
+        "staffWelfareCost": { "type": "number" },
+        "weeklyPoEntries": { "type": "array", "description": "Bounded list of weekly PO entries (max 15)." },
+        "rkAgencyEntries": { "type": "array", "description": "Bounded list of RK Agency frozen purchases (max 60)." },
+        "salaryEntries": { "type": "array", "description": "Bounded list of employee salary, incentive & advance rows (max 50)." },
+        "expenseEntries": { "type": "array", "description": "Bounded list of store opex entries (max 120)." },
+        "marketingEntries": { "type": "array", "description": "Bounded list of marketing & ad rows (max 60)." },
+        "miscEntries": { "type": "array", "description": "Bounded list of miscellaneous expenses (max 100)." },
+        "incomeDetails": { "type": "object", "description": "Gross POS sales, UPI/card credited, counter cash received, petty cash paid out, and cash tally variance." },
+        "runningDates": { "type": "object", "description": "Paid dates for rent, current bill, internet/mobile bill, and oilCost." },
+        "purchaseLogs": { "type": "object", "description": "Bounded itemized purchase arrays for gasEntries, lettuceEntries, bunBreadEntries, and oilEntries." },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "totalRevenue": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "monthKey",
+        "monthLabel",
+        "dineInSales",
+        "takeawaySales",
+        "swiggyNetSales",
+        "zomatoNetSales",
+        "otherIncome",
+        "rentCost",
+        "currentBillAmount",
+        "currentBillMode",
+        "gasCylindersCount",
+        "gasCost",
+        "waterAndInternetCost",
+        "posAndSoftwareCost",
+        "lettuceCost",
+        "bunBreadCost",
+        "otherLocalVeggiesCost",
+        "staffWelfareCost",
+        "weeklyPoEntries",
+        "rkAgencyEntries",
+        "salaryEntries",
+        "expenseEntries",
+        "marketingEntries",
+        "miscEntries",
+        "incomeDetails",
+        "runningDates",
+        "purchaseLogs",
+        "notes",
+        "totalRevenue",
+        "totalExpenses",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketingCampaign": {
+      "title": "MarketingCampaign",
+      "description": "Tracked marketing campaign across Instagram Geo-Ads, Posters & Print, Flyers, Swiggy/Zomato Boost, WhatsApp QR, or local Tirupur factory outreach with attribution & contribution-margin ROI.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "campaignName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "Instagram Ads",
+            "Posters & Print",
+            "Flyers & Banners",
+            "Swiggy/Zomato Ads",
+            "WhatsApp / QR Direct",
+            "Factory & Local Outreach",
+            "Other Promo"
+          ]
+        },
+        "status": { "type": "string", "enum": ["active", "completed", "planned"] },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "startDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "endDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "spendAmount": { "type": "number" },
+        "promoCode": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "redemptions": { "type": "number" },
+        "attributedRevenue": { "type": "number" },
+        "foodCostPct": { "type": "number" },
+        "channelCommissionPct": { "type": "number" },
+        "geoRadiusKm": { "type": "number" },
+        "targetAudience": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "campaignName",
+        "channel",
+        "status",
+        "monthKey",
+        "startDate",
+        "endDate",
+        "spendAmount",
+        "promoCode",
+        "impressions",
+        "clicks",
+        "redemptions",
+        "attributedRevenue",
+        "foodCostPct",
+        "channelCommissionPct",
+        "geoRadiusKm",
+        "targetAudience",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/outlets/{outletId}": {
+      "schema": {
+        "$ref": "#/entities/OutletProfile"
+      },
+      "description": "Owner-scoped Meat N Eat Tirupur outlet profile."
+    },
+    "/outlets/{outletId}/salesBatches/{batchId}": {
+      "schema": {
+        "$ref": "#/entities/SalesBatch"
+      },
+      "description": "Normalized sales batches synced from Excel, Petpooja, Gmail, or Google Sheets."
+    },
+    "/outlets/{outletId}/commissionAudits/{auditId}": {
+      "schema": {
+        "$ref": "#/entities/CommissionAudit"
+      },
+      "description": "Swiggy and Zomato payout and commission audits."
+    },
+    "/outlets/{outletId}/indentPlans/{planId}": {
+      "schema": {
+        "$ref": "#/entities/IndentPlan"
+      },
+      "description": "Weekly Saturday franchise indent plans for Sunday morning delivery."
+    },
+    "/outlets/{outletId}/agentMessages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/AgentMessage"
+      },
+      "description": "Persistent Q&A and suggestion thread for Anbu's Arivu."
+    },
+    "/outlets/{outletId}/purchaseOrders/{poId}": {
+      "schema": {
+        "$ref": "#/entities/PurchaseOrder"
+      },
+      "description": "Weekly franchise stock purchase orders synced via file upload or Gmail."
+    },
+    "/outlets/{outletId}/foodCostCatalogs/{catalogId}": {
+      "schema": {
+        "$ref": "#/entities/FoodCostCatalog"
+      },
+      "description": "Menu-item food cost and stock item costing catalogs synced via Excel or Google Sheets."
+    },
+    "/outlets/{outletId}/monthlyReports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/MonthlyReport"
+      },
+      "description": "Month-wise owner operating expense and P&L reports keyed by YYYY-MM."
+    },
+    "/outlets/{outletId}/marketingCampaigns/{campaignId}": {
+      "schema": {
+        "$ref": "#/entities/MarketingCampaign"
+      },
+      "description": "Marketing campaigns and ROI attribution records per outlet."
+    }
+  }
+}

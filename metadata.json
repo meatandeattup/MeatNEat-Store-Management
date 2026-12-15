@@ -1,0 +1,8 @@
+{
+  "name": "Anbu's Arivu",
+  "description": "Integrations-first restaurant intelligence agent for Meat N Eat Tirupur — auditing Swiggy/Zomato commissions, planning Saturday indents, syncing Gmail/Sheets/Petpooja, and mapping Tirupur competitors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

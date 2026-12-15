@@ -1,0 +1,657 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOutletOwner(outletId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/outlets/$(outletId)) &&
+        get(/databases/$(database)/documents/outlets/$(outletId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidOutlet(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'outletName',
+        'locationCity',
+        'takeoverDate',
+        'petpoojaRestId',
+        'targetDineInPct',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'outletName',
+        'locationCity',
+        'takeoverDate',
+        'petpoojaRestId',
+        'targetDineInPct',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.outletName is string && data.outletName.size() >= 1 && data.outletName.size() <= 120 &&
+      data.locationCity is string && data.locationCity.size() >= 1 && data.locationCity.size() <= 80 &&
+      data.takeoverDate is string && data.takeoverDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      data.petpoojaRestId is string && data.petpoojaRestId.size() <= 64 &&
+      data.targetDineInPct is number && data.targetDineInPct >= 0 && data.targetDineInPct <= 100 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSalesBatch(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'sourceType',
+        'label',
+        'periodStart',
+        'periodEnd',
+        'totalGross',
+        'totalNet',
+        'dineInSales',
+        'swiggySales',
+        'zomatoSales',
+        'takeawaySales',
+        'rowCount',
+        'topItems',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'sourceType',
+        'label',
+        'periodStart',
+        'periodEnd',
+        'totalGross',
+        'totalNet',
+        'dineInSales',
+        'swiggySales',
+        'zomatoSales',
+        'takeawaySales',
+        'rowCount',
+        'topItems',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.sourceType in ['excel', 'gmail', 'sheets', 'petpooja'] &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 160 &&
+      data.periodStart is string && data.periodStart.size() <= 32 &&
+      data.periodEnd is string && data.periodEnd.size() <= 32 &&
+      data.totalGross is number && data.totalGross >= 0 &&
+      data.totalNet is number && data.totalNet >= 0 &&
+      data.dineInSales is number && data.dineInSales >= 0 &&
+      data.swiggySales is number && data.swiggySales >= 0 &&
+      data.zomatoSales is number && data.zomatoSales >= 0 &&
+      data.takeawaySales is number && data.takeawaySales >= 0 &&
+      data.rowCount is int && data.rowCount >= 0 &&
+      data.topItems is list && data.topItems.size() <= 40 &&
+      (data.topItems.size() == 0 || data.topItems[0] is map) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidCommissionAudit(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'platform',
+        'periodLabel',
+        'grossSales',
+        'commissionFee',
+        'gstAndTaxes',
+        'discountsAndAds',
+        'netPayout',
+        'effectiveDeductionPct',
+        'sourceSubject',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'platform',
+        'periodLabel',
+        'grossSales',
+        'commissionFee',
+        'gstAndTaxes',
+        'discountsAndAds',
+        'netPayout',
+        'effectiveDeductionPct',
+        'sourceSubject',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.platform in ['swiggy', 'zomato'] &&
+      data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 120 &&
+      data.grossSales is number && data.grossSales >= 0 &&
+      data.commissionFee is number && data.commissionFee >= 0 &&
+      data.gstAndTaxes is number && data.gstAndTaxes >= 0 &&
+      data.discountsAndAds is number && data.discountsAndAds >= 0 &&
+      data.netPayout is number &&
+      data.effectiveDeductionPct is number && data.effectiveDeductionPct >= 0 && data.effectiveDeductionPct <= 100 &&
+      data.sourceSubject is string && data.sourceSubject.size() <= 240 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidIndentPlan(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'orderDate',
+        'deliveryDate',
+        'status',
+        'totalEstimatedCost',
+        'spreadsheetId',
+        'notes',
+        'itemLines',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'orderDate',
+        'deliveryDate',
+        'status',
+        'totalEstimatedCost',
+        'spreadsheetId',
+        'notes',
+        'itemLines',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.orderDate is string && data.orderDate.size() >= 1 && data.orderDate.size() <= 32 &&
+      data.deliveryDate is string && data.deliveryDate.size() >= 1 && data.deliveryDate.size() <= 32 &&
+      data.status in ['draft', 'confirmed', 'delivered'] &&
+      data.totalEstimatedCost is number && data.totalEstimatedCost >= 0 &&
+      data.spreadsheetId is string && data.spreadsheetId.size() <= 160 &&
+      data.notes is string && data.notes.size() <= 1000 &&
+      data.itemLines is list && data.itemLines.size() <= 60 &&
+      (data.itemLines.size() == 0 || data.itemLines[0] is map) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidAgentMessage(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'role',
+        'content',
+        'toolsUsed',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'role',
+        'content',
+        'toolsUsed',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.role in ['user', 'assistant'] &&
+      data.content is string && data.content.size() >= 1 && data.content.size() <= 24000 &&
+      data.toolsUsed is list && data.toolsUsed.size() <= 15 &&
+      (data.toolsUsed.size() == 0 || data.toolsUsed[0] is string) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'poNumber',
+        'orderDate',
+        'deliveryDate',
+        'vendorName',
+        'sourceType',
+        'sourceLabel',
+        'totalAmount',
+        'taxTotal',
+        'itemCount',
+        'items',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'poNumber',
+        'orderDate',
+        'deliveryDate',
+        'vendorName',
+        'sourceType',
+        'sourceLabel',
+        'totalAmount',
+        'taxTotal',
+        'itemCount',
+        'items',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.poNumber is string && data.poNumber.size() >= 1 && data.poNumber.size() <= 80 &&
+      data.orderDate is string && data.orderDate.size() <= 32 &&
+      data.deliveryDate is string && data.deliveryDate.size() <= 32 &&
+      data.vendorName is string && data.vendorName.size() >= 1 && data.vendorName.size() <= 120 &&
+      data.sourceType in ['upload', 'gmail'] &&
+      data.sourceLabel is string && data.sourceLabel.size() >= 1 && data.sourceLabel.size() <= 200 &&
+      data.totalAmount is number && data.totalAmount >= 0 &&
+      data.taxTotal is number && data.taxTotal >= 0 &&
+      data.itemCount is int && data.itemCount >= 0 &&
+      data.items is list && data.items.size() <= 80 &&
+      (data.items.size() == 0 || data.items[0] is map) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidFoodCostCatalog(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'label',
+        'sourceType',
+        'spreadsheetId',
+        'sheetTab',
+        'itemCount',
+        'avgFoodCostPct',
+        'items',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'label',
+        'sourceType',
+        'spreadsheetId',
+        'sheetTab',
+        'itemCount',
+        'avgFoodCostPct',
+        'items',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 160 &&
+      data.sourceType in ['excel', 'sheets'] &&
+      data.spreadsheetId is string && data.spreadsheetId.size() <= 160 &&
+      data.sheetTab is string && data.sheetTab.size() <= 80 &&
+      data.itemCount is int && data.itemCount >= 0 &&
+      data.avgFoodCostPct is number && data.avgFoodCostPct >= 0 && data.avgFoodCostPct <= 500 &&
+      data.items is list && data.items.size() <= 200 &&
+      (data.items.size() == 0 || data.items[0] is map) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidMonthlyReport(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'monthKey',
+        'monthLabel',
+        'dineInSales',
+        'takeawaySales',
+        'swiggyNetSales',
+        'zomatoNetSales',
+        'otherIncome',
+        'rentCost',
+        'currentBillAmount',
+        'currentBillMode',
+        'gasCylindersCount',
+        'gasCost',
+        'waterAndInternetCost',
+        'posAndSoftwareCost',
+        'lettuceCost',
+        'bunBreadCost',
+        'otherLocalVeggiesCost',
+        'staffWelfareCost',
+        'weeklyPoEntries',
+        'rkAgencyEntries',
+        'salaryEntries',
+        'expenseEntries',
+        'marketingEntries',
+        'miscEntries',
+        'incomeDetails',
+        'runningDates',
+        'purchaseLogs',
+        'notes',
+        'totalRevenue',
+        'totalExpenses',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'monthKey',
+        'monthLabel',
+        'dineInSales',
+        'takeawaySales',
+        'swiggyNetSales',
+        'zomatoNetSales',
+        'otherIncome',
+        'rentCost',
+        'currentBillAmount',
+        'currentBillMode',
+        'gasCylindersCount',
+        'gasCost',
+        'waterAndInternetCost',
+        'posAndSoftwareCost',
+        'lettuceCost',
+        'bunBreadCost',
+        'otherLocalVeggiesCost',
+        'staffWelfareCost',
+        'weeklyPoEntries',
+        'rkAgencyEntries',
+        'salaryEntries',
+        'expenseEntries',
+        'marketingEntries',
+        'miscEntries',
+        'incomeDetails',
+        'runningDates',
+        'purchaseLogs',
+        'notes',
+        'totalRevenue',
+        'totalExpenses',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+      data.monthLabel is string && data.monthLabel.size() >= 1 && data.monthLabel.size() <= 40 &&
+      data.dineInSales is number && data.dineInSales >= 0 &&
+      data.takeawaySales is number && data.takeawaySales >= 0 &&
+      data.swiggyNetSales is number && data.swiggyNetSales >= 0 &&
+      data.zomatoNetSales is number && data.zomatoNetSales >= 0 &&
+      data.otherIncome is number && data.otherIncome >= 0 &&
+      data.rentCost is number && data.rentCost >= 0 &&
+      data.currentBillAmount is number && data.currentBillAmount >= 0 &&
+      data.currentBillMode in ['bi_monthly_paid', 'monthly_accrual', 'no_bill_this_month'] &&
+      data.gasCylindersCount is number && data.gasCylindersCount >= 0 &&
+      data.gasCost is number && data.gasCost >= 0 &&
+      data.waterAndInternetCost is number && data.waterAndInternetCost >= 0 &&
+      data.posAndSoftwareCost is number && data.posAndSoftwareCost >= 0 &&
+      data.lettuceCost is number && data.lettuceCost >= 0 &&
+      data.bunBreadCost is number && data.bunBreadCost >= 0 &&
+      data.otherLocalVeggiesCost is number && data.otherLocalVeggiesCost >= 0 &&
+      data.staffWelfareCost is number && data.staffWelfareCost >= 0 &&
+      data.weeklyPoEntries is list && data.weeklyPoEntries.size() <= 15 &&
+      data.rkAgencyEntries is list && data.rkAgencyEntries.size() <= 60 &&
+      data.salaryEntries is list && data.salaryEntries.size() <= 50 &&
+      data.expenseEntries is list && data.expenseEntries.size() <= 120 &&
+      data.marketingEntries is list && data.marketingEntries.size() <= 60 &&
+      data.miscEntries is list && data.miscEntries.size() <= 100 &&
+      (data.miscEntries.size() == 0 || data.miscEntries[0] is map) &&
+      data.incomeDetails is map &&
+      data.runningDates is map &&
+      data.purchaseLogs is map &&
+      data.notes is string && data.notes.size() <= 2000 &&
+      data.totalRevenue is number && data.totalRevenue >= 0 &&
+      data.totalExpenses is number && data.totalExpenses >= 0 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMarketingCampaign(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'campaignName',
+        'channel',
+        'status',
+        'monthKey',
+        'startDate',
+        'endDate',
+        'spendAmount',
+        'promoCode',
+        'impressions',
+        'clicks',
+        'redemptions',
+        'attributedRevenue',
+        'foodCostPct',
+        'channelCommissionPct',
+        'geoRadiusKm',
+        'targetAudience',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'campaignName',
+        'channel',
+        'status',
+        'monthKey',
+        'startDate',
+        'endDate',
+        'spendAmount',
+        'promoCode',
+        'impressions',
+        'clicks',
+        'redemptions',
+        'attributedRevenue',
+        'foodCostPct',
+        'channelCommissionPct',
+        'geoRadiusKm',
+        'targetAudience',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.campaignName is string && data.campaignName.size() >= 1 && data.campaignName.size() <= 140 &&
+      data.channel in [
+        'Instagram Ads',
+        'Posters & Print',
+        'Flyers & Banners',
+        'Swiggy/Zomato Ads',
+        'WhatsApp / QR Direct',
+        'Factory & Local Outreach',
+        'Other Promo'
+      ] &&
+      data.status in ['active', 'completed', 'planned'] &&
+      data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+      data.startDate is string && data.startDate.size() <= 20 &&
+      data.endDate is string && data.endDate.size() <= 20 &&
+      data.spendAmount is number && data.spendAmount >= 0 &&
+      data.promoCode is string && data.promoCode.size() <= 40 &&
+      data.impressions is number && data.impressions >= 0 &&
+      data.clicks is number && data.clicks >= 0 &&
+      data.redemptions is number && data.redemptions >= 0 &&
+      data.attributedRevenue is number && data.attributedRevenue >= 0 &&
+      data.foodCostPct is number && data.foodCostPct >= 0 && data.foodCostPct <= 100 &&
+      data.channelCommissionPct is number && data.channelCommissionPct >= 0 && data.channelCommissionPct <= 100 &&
+      data.geoRadiusKm is number && data.geoRadiusKm >= 0 && data.geoRadiusKm <= 100 &&
+      data.targetAudience is string && data.targetAudience.size() <= 120 &&
+      data.notes is string && data.notes.size() <= 1000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    match /outlets/{outletId} {
+      allow get: if isValidId(outletId) && isSignedIn() && (
+        (resource == null && outletId == 'mne_' + request.auth.uid) ||
+        (resource != null && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(outletId) && isSignedIn() &&
+        isValidOutlet(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(outletId) && isSignedIn() &&
+        existing().ownerUid == request.auth.uid &&
+        isValidOutlet(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'outletName',
+          'locationCity',
+          'takeoverDate',
+          'petpoojaRestId',
+          'targetDineInPct',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(outletId) && isSignedIn() && existing().ownerUid == request.auth.uid;
+
+      match /salesBatches/{batchId} {
+        allow get: if isValidId(outletId) && isValidId(batchId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(batchId) && isOutletOwner(outletId) &&
+          isValidSalesBatch(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(batchId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /commissionAudits/{auditId} {
+        allow get: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) &&
+          isValidCommissionAudit(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /indentPlans/{planId} {
+        allow get: if isValidId(outletId) && isValidId(planId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(planId) && isOutletOwner(outletId) &&
+          isValidIndentPlan(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(outletId) && isValidId(planId) && isOutletOwner(outletId) &&
+          existing().ownerUid == request.auth.uid &&
+          existing().status != 'delivered' &&
+          isValidIndentPlan(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'spreadsheetId',
+            'notes',
+            'itemLines',
+            'totalEstimatedCost',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(outletId) && isValidId(planId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /agentMessages/{messageId} {
+        allow get: if isValidId(outletId) && isValidId(messageId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(messageId) && isOutletOwner(outletId) &&
+          isValidAgentMessage(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(messageId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /purchaseOrders/{poId} {
+        allow get: if isValidId(outletId) && isValidId(poId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(poId) && isOutletOwner(outletId) &&
+          isValidPurchaseOrder(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(poId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /foodCostCatalogs/{catalogId} {
+        allow get: if isValidId(outletId) && isValidId(catalogId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(catalogId) && isOutletOwner(outletId) &&
+          isValidFoodCostCatalog(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(catalogId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /monthlyReports/{reportId} {
+        allow get: if isValidId(outletId) && isValidId(reportId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(reportId) && isOutletOwner(outletId) &&
+          isValidMonthlyReport(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(outletId) && isValidId(reportId) && isOutletOwner(outletId) &&
+          existing().ownerUid == request.auth.uid &&
+          isValidMonthlyReport(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'monthLabel',
+            'dineInSales',
+            'takeawaySales',
+            'swiggyNetSales',
+            'zomatoNetSales',
+            'otherIncome',
+            'rentCost',
+            'currentBillAmount',
+            'currentBillMode',
+            'gasCylindersCount',
+            'gasCost',
+            'waterAndInternetCost',
+            'posAndSoftwareCost',
+            'lettuceCost',
+            'bunBreadCost',
+            'otherLocalVeggiesCost',
+            'staffWelfareCost',
+            'weeklyPoEntries',
+            'rkAgencyEntries',
+            'salaryEntries',
+            'expenseEntries',
+            'marketingEntries',
+            'miscEntries',
+            'incomeDetails',
+            'runningDates',
+            'purchaseLogs',
+            'notes',
+            'totalRevenue',
+            'totalExpenses',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(outletId) && isValidId(reportId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /marketingCampaigns/{campaignId} {
+        allow get: if isValidId(outletId) && isValidId(campaignId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(campaignId) && isOutletOwner(outletId) &&
+          isValidMarketingCampaign(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(outletId) && isValidId(campaignId) && isOutletOwner(outletId) &&
+          existing().ownerUid == request.auth.uid &&
+          isValidMarketingCampaign(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'campaignName',
+            'channel',
+            'status',
+            'monthKey',
+            'startDate',
+            'endDate',
+            'spendAmount',
+            'promoCode',
+            'impressions',
+            'clicks',
+            'redemptions',
+            'attributedRevenue',
+            'foodCostPct',
+            'channelCommissionPct',
+            'geoRadiusKm',
+            'targetAudience',
+            'notes',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(outletId) && isValidId(campaignId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+    }
+  }
+}
