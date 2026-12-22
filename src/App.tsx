@@ -12,6 +12,7 @@ import {
 import {
   clearCachedToken,
   deleteMarketingCampaign,
+  deleteStockBalanceSnapshot,
   ensureOutletProfile,
   getAccessToken,
   googleSignIn,
@@ -26,6 +27,8 @@ import {
   saveMonthlyReport,
   savePurchaseOrders,
   saveSalesBatch,
+  saveStockBalanceSnapshot,
+  saveStockReconciliation,
 } from './lib/firebase';
 import { SignedOutConnect } from './components/SignedOutConnect';
 import { ConnectionsSidebar } from './components/ConnectionsSidebar';
@@ -33,6 +36,7 @@ import { ArivuAgentWorkspace } from './components/ArivuAgentWorkspace';
 import { FoodCostView } from './components/FoodCostView';
 import { OwnerDashboardView } from './components/OwnerDashboardView';
 import { MarketingDashboardView } from './components/MarketingDashboardView';
+import { StockWastageView } from './components/StockWastageView';
 import { TirupurMapModal } from './components/TirupurMapModal';
 import { ConfirmSheetWriteModal } from './components/ConfirmSheetWriteModal';
 import type {
@@ -50,6 +54,8 @@ import type {
   SalesBatch,
   SheetFile,
   SheetPreview,
+  StockBalanceSnapshot,
+  StockReconciliationReport,
 } from './types/arivu';
 
 const TIRUPUR_CENTER = { lat: 11.1085, lng: 77.3411 };
@@ -110,6 +116,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [foodCostCatalogs, setFoodCostCatalogs] = useState<FoodCostCatalog[]>([]);
   const [monthlyReports, setMonthlyReports] = useState<MonthlyReport[]>([]);
   const [marketingCampaigns, setMarketingCampaigns] = useState<MarketingCampaign[]>([]);
+  const [stockSnapshots, setStockSnapshots] = useState<StockBalanceSnapshot[]>([]);
+  const [stockReconciliations, setStockReconciliations] = useState<StockReconciliationReport[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [petpoojaOrders, setPetpoojaOrders] = useState<PetpoojaOrder[]>([]);
   const [webhookUrl, setWebhookUrl] = useState<string>('/api/webhooks/petpooja');
@@ -119,7 +127,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   const [selectedSheet, setSelectedSheet] = useState<SheetFile | null>(null);
   const [activeSheetPreview, setActiveSheetPreview] = useState<SheetPreview | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'agent' | 'food_cost' | 'owner_report' | 'marketing'>('agent');
+  const [activeTab, setActiveTab] = useState<'agent' | 'food_cost' | 'owner_report' | 'stock_wastage' | 'marketing'>('agent');
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [busyConnector, setBusyConnector] = useState<string | null>(null);
   const [connectorError, setConnectorError] = useState<string | null>(null);
@@ -166,6 +174,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         setFoodCostCatalogs(workspace.foodCostCatalogs || []);
         setMonthlyReports(workspace.monthlyReports || []);
         setMarketingCampaigns(workspace.marketingCampaigns || []);
+        setStockSnapshots(workspace.stockSnapshots || []);
+        setStockReconciliations(workspace.stockReconciliations || []);
         setMessages(workspace.agentMessages);
         await refreshPetpoojaBuffer();
       } catch (err: unknown) {
@@ -816,6 +826,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             foodCostCatalogs,
             monthlyReports,
             marketingCampaigns,
+            stockSnapshots,
+            stockReconciliations,
             competitorPlaces,
             petpoojaLiveOrders: petpoojaOrders,
             activeSheet: activeSheetPreview,
@@ -976,6 +988,118 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
     void handleSendMessage(prompt);
   };
 
+  const handleIngestPurchaseOrderText = async (rawText: string, sourceLabel: string) => {
+    if (!outlet) return;
+    setBusyConnector('po_upload');
+    setConnectorError(null);
+    try {
+      const resp = await fetch('/api/ingest/purchase-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText, sourceLabel }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.purchaseOrder) {
+        throw new Error(json.error || 'Could not parse Purchase Order text.');
+      }
+      const savedList = await savePurchaseOrders(outlet.id, user.uid, [json.purchaseOrder]);
+      if (savedList.length > 0) {
+        setPurchaseOrders((prev) => [...savedList, ...prev]);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Purchase Order paste failed.';
+      setConnectorError(msg);
+      throw err;
+    } finally {
+      setBusyConnector(null);
+    }
+  };
+
+  const handleUploadStockBalanceFile = async (file: File): Promise<StockBalanceSnapshot | null> => {
+    if (!outlet) return null;
+    setBusyConnector('stock_upload');
+    setConnectorError(null);
+    try {
+      const base64Data = await fileToBase64(file);
+      const resp = await fetch('/api/ingest/stock-balance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, base64Data }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.snapshot) {
+        throw new Error(json.error || 'Failed to parse Stock Balance file.');
+      }
+      const saved = await saveStockBalanceSnapshot(outlet.id, user.uid, json.snapshot);
+      setStockSnapshots((prev) => [saved, ...prev]);
+      return saved;
+    } catch (err: unknown) {
+      setConnectorError(err instanceof Error ? err.message : 'Stock Balance upload failed.');
+      return null;
+    } finally {
+      setBusyConnector(null);
+    }
+  };
+
+  const handleIngestStockBalanceText = async (
+    rawText: string,
+    label: string,
+    snapshotDate: string
+  ): Promise<StockBalanceSnapshot | null> => {
+    if (!outlet) return null;
+    setBusyConnector('stock_upload');
+    setConnectorError(null);
+    try {
+      const resp = await fetch('/api/ingest/stock-balance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText, label }),
+      });
+      const json = await resp.json();
+      if (!resp.ok || !json.snapshot) {
+        throw new Error(json.error || 'Failed to parse pasted Closing Stock table.');
+      }
+      const saved = await saveStockBalanceSnapshot(outlet.id, user.uid, {
+        ...json.snapshot,
+        snapshotDate: snapshotDate || json.snapshot.snapshotDate,
+      });
+      setStockSnapshots((prev) => [saved, ...prev]);
+      return saved;
+    } catch (err: unknown) {
+      setConnectorError(err instanceof Error ? err.message : 'Stock Balance paste failed.');
+      return null;
+    } finally {
+      setBusyConnector(null);
+    }
+  };
+
+  const handleDeleteStockSnapshot = async (snapshotId: string): Promise<void> => {
+    if (!outlet) return;
+    await deleteStockBalanceSnapshot(outlet.id, snapshotId);
+    setStockSnapshots((prev) => prev.filter((s) => s.id !== snapshotId));
+  };
+
+  const handleSaveStockReconciliation = async (
+    audit: Omit<StockReconciliationReport, 'id' | 'ownerUid' | 'createdAtMs' | 'updatedAtMs'> & {
+      id?: string;
+    }
+  ): Promise<StockReconciliationReport> => {
+    if (!outlet) {
+      throw new Error('Workspace outlet profile is still loading.');
+    }
+    const saved = await saveStockReconciliation(outlet.id, user.uid, audit);
+    setStockReconciliations((prev) => {
+      const next = prev.filter((r) => r.id !== saved.id);
+      return [saved, ...next];
+    });
+    return saved;
+  };
+
+  const handleAskArivuAboutStock = (prompt: string) => {
+    setActiveTab('agent');
+    void handleSendMessage(prompt);
+  };
+
   return (
     <div className="h-screen flex flex-col overflow-hidden bg-slate-50">
       {/* Shared 3-Zone Top Bar */}
@@ -1033,6 +1157,17 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             }`}
           >
             Owner&apos;s Report
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('stock_wastage')}
+            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'stock_wastage'
+                ? 'border-red-700 text-slate-900 font-semibold'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Stock &amp; Wastage
           </button>
           <button
             type="button"
@@ -1135,6 +1270,24 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
             purchaseOrders={purchaseOrders}
             onSaveMonthlyReport={handleSaveMonthlyReport}
             onAskArivuAboutMonth={handleAskArivuAboutMonth}
+          />
+        ) : activeTab === 'stock_wastage' ? (
+          <StockWastageView
+            monthlyReports={monthlyReports}
+            purchaseOrders={purchaseOrders}
+            foodCostCatalogs={foodCostCatalogs}
+            salesBatches={salesBatches}
+            stockSnapshots={stockSnapshots}
+            stockReconciliations={stockReconciliations}
+            busyConnector={busyConnector}
+            connectorError={connectorError}
+            onUploadPurchaseOrderFile={handleUploadPurchaseOrder}
+            onIngestPurchaseOrderText={handleIngestPurchaseOrderText}
+            onUploadStockBalanceFile={handleUploadStockBalanceFile}
+            onIngestStockBalanceText={handleIngestStockBalanceText}
+            onDeleteStockSnapshot={handleDeleteStockSnapshot}
+            onSaveReconciliation={handleSaveStockReconciliation}
+            onAskArivuAboutStock={handleAskArivuAboutStock}
           />
         ) : (
           <MarketingDashboardView

@@ -1,5 +1,10 @@
 import { FunctionDeclaration, Type } from '@google/genai';
 import type { ArivuContextSnapshot, IndentLine } from '../src/types/arivu.ts';
+import {
+  computeStockReconciliation,
+  DEFAULT_MNE_BURGER_RECIPES,
+  extractFreshEntriesFromReports,
+} from '../src/lib/stockReconciliation.ts';
 
 export const arivuFunctionDeclarations: FunctionDeclaration[] = [
   {
@@ -140,6 +145,20 @@ export const arivuFunctionDeclarations: FunctionDeclaration[] = [
         channelFilter: {
           type: Type.STRING,
           description: 'Optional marketing channel filter (e.g. Instagram Ads, Posters & Print, Swiggy/Zomato Ads, WhatsApp / QR Direct).',
+        },
+      },
+    },
+  },
+  {
+    name: 'analyze_stock_and_wastage',
+    description:
+      'Audit weekly kitchen stock balance snapshots, negative Petpooja stock anomalies (e.g. -7 PCS Nuggets, -3 PCS Chorizo), stockouts, buns bought vs burgers sold, chicken pieces/thigh fillets bought vs used, oil/lettuce/gas usage, and SKU wastage value in INR.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        focusSku: {
+          type: Type.STRING,
+          description: 'Optional SKU or category substring filter (e.g. thigh fillet, bun, nuggets, oil).',
         },
       },
     },
@@ -981,6 +1000,135 @@ export function executeArivuTool(
           attributedRevenueINR: c.attributedRevenue,
           foodCostPct: c.foodCostPct,
           channelCommissionPct: c.channelCommissionPct,
+        })),
+      },
+    };
+  }
+
+  if (name === 'analyze_stock_and_wastage') {
+    const snapshots = ctx.stockSnapshots || [];
+    const reconciliations = ctx.stockReconciliations || [];
+    const pos = ctx.purchaseOrders || [];
+    const reports = ctx.monthlyReports || [];
+    const focusSku = String(args.focusSku || '').trim().toLowerCase();
+
+    const latestSnap = snapshots[0] || null;
+    const prevSnap = snapshots.length > 1 ? snapshots[1] : null;
+    const latestRec = reconciliations[0] || null;
+
+    if (!latestSnap && !latestRec && pos.length === 0) {
+      return {
+        result: {
+          hasStockData: false,
+          message:
+            'No Petpooja Closing Stock snapshots or Stock & Wastage audits are saved yet. Ask Anbu to open the Stock & Wastage tab and upload or paste their Petpooja Closing Stock table + Purchase Order.',
+        },
+      };
+    }
+
+    const startDate = latestRec?.startDate || '';
+    const endDate = latestRec?.endDate || '';
+    const freshEntries =
+      latestRec?.freshEntries && latestRec.freshEntries.length > 0
+        ? latestRec.freshEntries
+        : extractFreshEntriesFromReports(reports, startDate, endDate);
+    const rkEntries = reports.flatMap((r) => r.rkAgencyEntries || []);
+    const openingSnap =
+      latestRec?.openingSnapshotId
+        ? snapshots.find((s) => s.id === latestRec.openingSnapshotId) || prevSnap
+        : prevSnap;
+    const closingSnap =
+      latestRec?.closingSnapshotId
+        ? snapshots.find((s) => s.id === latestRec.closingSnapshotId) || latestSnap
+        : latestSnap;
+
+    const computed = computeStockReconciliation({
+      openingSnapshot: openingSnap,
+      closingSnapshot: closingSnap,
+      purchaseOrders: pos,
+      freshEntries,
+      rkAgencyEntries: rkEntries,
+      menuRecipes:
+        latestRec?.menuRecipes && latestRec.menuRecipes.length > 0
+          ? latestRec.menuRecipes
+          : DEFAULT_MNE_BURGER_RECIPES,
+      soldItems: latestRec?.soldItems || [],
+      startDate,
+      endDate,
+    });
+
+    const filteredRows = focusSku
+      ? computed.rows.filter(
+          (r) =>
+            r.rawMaterial.toLowerCase().includes(focusSku) ||
+            r.category.toLowerCase().includes(focusSku)
+        )
+      : computed.rows;
+
+    return {
+      result: {
+        hasStockData: true,
+        snapshotsCount: snapshots.length,
+        savedAuditsCount: reconciliations.length,
+        latestSnapshot: latestSnap
+          ? {
+              label: latestSnap.label,
+              snapshotDate: latestSnap.snapshotDate,
+              itemCount: latestSnap.itemCount,
+              negativeStockCount: latestSnap.negativeStockCount,
+              zeroStockCount: latestSnap.zeroStockCount,
+              totalEstimatedValueINR: latestSnap.totalEstimatedValue,
+            }
+          : null,
+        negativeStockAlerts: computed.negativeStockAlerts.map((n) => ({
+          rawMaterial: n.rawMaterial,
+          closingText: n.closingText,
+          totalBaseUnits: n.totalBaseUnits,
+          baseUnit: n.baseUnit,
+        })),
+        zeroStockMenuRisks: computed.zeroStockMenuRisks.slice(0, 12).map((z) => ({
+          rawMaterial: z.rawMaterial,
+          category: z.category,
+        })),
+        reconciliationSummary: {
+          periodLabel: latestRec?.periodLabel || 'Live Combined Period',
+          totalWastageValueINR: computed.totalWastageValueInr,
+          totalPurchaseCostINR: computed.totalPurchaseCostInr,
+          bunsCheck: {
+            regularBunsBought: computed.regularBunsBought,
+            regularBunsTheoreticalSold: computed.regularBunsTheoretical,
+            regularBunsActualUsed: computed.regularBunsActualUsed,
+            regularBunsVariancePcs: computed.regularBunsVariance,
+            smallBunsBought: computed.smallBunsBought,
+            smallBunsTheoreticalSold: computed.smallBunsTheoretical,
+          },
+          chickenCheck: {
+            thighFilletBoughtPcs: computed.thighFilletBoughtPcs,
+            thighFilletTheoreticalSoldPcs: computed.thighFilletTheoreticalPcs,
+            thighFilletActualUsedPcs: computed.thighFilletActualUsedPcs,
+            thighFilletVariancePcs: computed.thighFilletVariancePcs,
+            chickenPattyBoughtPcs: computed.chickenPattyBoughtPcs,
+            chickenPattyTheoreticalSoldPcs: computed.chickenPattyTheoreticalPcs,
+          },
+          freshUtilitiesCheck: {
+            oilBoughtLiters: computed.oilBoughtLiters,
+            lettuceBoughtKgs: computed.lettuceBoughtKgs,
+            lettuceTheoreticalKgs: computed.lettuceTheoreticalKgs,
+            gasCylindersBought: computed.gasCylindersBought,
+          },
+        },
+        topVarianceSkus: filteredRows.slice(0, 18).map((r) => ({
+          rawMaterial: r.rawMaterial,
+          baseUnit: r.baseUnit,
+          openingUnits: r.openingUnits,
+          purchasedPoUnits: r.purchasedPoUnits,
+          purchasedRkOrFreshUnits: r.purchasedRkOrFreshUnits,
+          closingUnits: r.closingUnits,
+          actualUsedUnits: r.actualUsedUnits,
+          theoreticalUsedUnits: r.theoreticalUsedUnits,
+          varianceUnits: r.varianceUnits,
+          wastageCostINR: r.wastageCostInr,
+          status: r.status,
         })),
       },
     };

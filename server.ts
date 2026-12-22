@@ -8,9 +8,16 @@ import {
   parseSalesWorkbook,
   parsePurchaseOrderWorkbook,
   parseFoodCostWorkbook,
+  parseStockBalanceWorkbook,
+  parseMenuRecipesWorkbook,
   normalizeRowsMatrix,
   normalizeFoodCostMatrix,
 } from './server/excelParser.ts';
+import {
+  parseMenuRecipesText,
+  parsePurchaseOrderText,
+  parseStockBalanceText,
+} from './src/lib/stockReconciliation.ts';
 import { arivuFunctionDeclarations, executeArivuTool } from './server/arivuTools.ts';
 import type {
   ArivuContextSnapshot,
@@ -443,12 +450,32 @@ async function startServer() {
     }
   });
 
-  // 2b. Weekly Franchise Purchase Order Uploader (Excel, CSV, PDF, or Image)
+  // 2b. Weekly Franchise Purchase Order Uploader (Excel, CSV, PDF, Image, or Pasted Text)
   app.post('/api/ingest/purchase-order', async (req, res) => {
     try {
-      const { fileName, mimeType, base64Data } = req.body || {};
+      const { fileName, mimeType, base64Data, rawText, sourceLabel } = req.body || {};
+      if (typeof rawText === 'string' && rawText.trim().length > 10) {
+        const label = String(sourceLabel || 'Pasted Franchise PO').trim();
+        const directPo = parsePurchaseOrderText(rawText, label);
+        if (directPo) {
+          res.json({ purchaseOrder: directPo });
+          return;
+        }
+        const aiPo = await extractPurchaseOrderWithGemini({
+          sourceLabel: label,
+          sourceType: 'upload',
+          textContent: rawText,
+        });
+        if (!aiPo) {
+          res.status(422).json({ error: 'Could not extract Purchase Order lines from the pasted text.' });
+          return;
+        }
+        res.json({ purchaseOrder: aiPo });
+        return;
+      }
+
       if (!fileName || !base64Data) {
-        res.status(400).json({ error: 'fileName and base64Data are required.' });
+        res.status(400).json({ error: 'fileName and base64Data (or rawText) are required.' });
         return;
       }
       const lowerName = String(fileName).toLowerCase();
@@ -539,6 +566,93 @@ async function startServer() {
       });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to parse Food Cost workbook.' });
+    }
+  });
+
+  // 2d. Weekly Petpooja Closing Stock Balance Ingest (Excel / CSV / Pasted Table)
+  app.post('/api/ingest/stock-balance', async (req, res) => {
+    try {
+      const { fileName, base64Data, rawText, label } = req.body || {};
+      if (typeof rawText === 'string' && rawText.trim().length > 10) {
+        const snapshot = parseStockBalanceText(rawText, String(label || 'Pasted Closing Stock'));
+        if (!snapshot) {
+          res.status(422).json({ error: 'Could not detect Raw Material & Closing Stock columns in pasted text.' });
+          return;
+        }
+        res.json({ snapshot, sheetNames: [] });
+        return;
+      }
+
+      if (!fileName || !base64Data) {
+        res.status(400).json({ error: 'fileName and base64Data (or rawText) are required.' });
+        return;
+      }
+
+      const buffer = Buffer.from(String(base64Data), 'base64');
+      const { snapshot, rawCsvText, sheetNames } = parseStockBalanceWorkbook(buffer, String(fileName));
+      if (snapshot) {
+        res.json({ snapshot, sheetNames });
+        return;
+      }
+
+      if (rawCsvText.trim().length > 15) {
+        const fallbackSnapshot = parseStockBalanceText(
+          rawCsvText,
+          String(fileName).replace(/\.[^.]+$/, '')
+        );
+        if (fallbackSnapshot) {
+          res.json({ snapshot: { ...fallbackSnapshot, sourceType: 'excel' }, sheetNames });
+          return;
+        }
+      }
+
+      res.status(422).json({
+        error: `Could not detect Petpooja Raw Material & Closing Stock columns inside "${fileName}".`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to parse Stock Balance file.' });
+    }
+  });
+
+  // 2e. Menu & Recipe BOM Ingest (Excel / CSV / Pasted Table)
+  app.post('/api/ingest/menu-recipes', async (req, res) => {
+    try {
+      const { fileName, base64Data, rawText } = req.body || {};
+      if (typeof rawText === 'string' && rawText.trim().length > 10) {
+        const recipes = parseMenuRecipesText(rawText);
+        if (recipes.length === 0) {
+          res.status(422).json({ error: 'No menu recipes detected in pasted table.' });
+          return;
+        }
+        res.json({ recipes, sheetNames: [] });
+        return;
+      }
+
+      if (!fileName || !base64Data) {
+        res.status(400).json({ error: 'fileName and base64Data (or rawText) are required.' });
+        return;
+      }
+
+      const buffer = Buffer.from(String(base64Data), 'base64');
+      const { recipes, rawCsvText, sheetNames } = parseMenuRecipesWorkbook(buffer, String(fileName));
+      if (recipes.length > 0) {
+        res.json({ recipes, sheetNames });
+        return;
+      }
+
+      if (rawCsvText.trim().length > 15) {
+        const parsed = parseMenuRecipesText(rawCsvText);
+        if (parsed.length > 0) {
+          res.json({ recipes: parsed, sheetNames });
+          return;
+        }
+      }
+
+      res.status(422).json({
+        error: `Could not detect Menu Item & Recipe columns inside "${fileName}".`,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to parse Menu & Recipe workbook.' });
     }
   });
 
@@ -1363,6 +1477,8 @@ async function startServer() {
         foodCostCatalogs: [],
         monthlyReports: [],
         marketingCampaigns: [],
+        stockSnapshots: [],
+        stockReconciliations: [],
         competitorPlaces: [],
         petpoojaLiveOrders: [],
         activeSheet: null,
@@ -1370,16 +1486,17 @@ async function startServer() {
 
       const systemInstruction = [
         "You are Anbu's Arivu ('Arivu' means knowledge in Tamil), the dedicated AI operations and growth advisor for Anbu's Meat N Eat franchise in Tirupur, Tamil Nadu (taken over on June 23, 2026 from a 5-year operator).",
-        'Always prioritize real, verified numbers from the connected tools (6-month Excel, Petpooja POS webhook orders, weekly Franchise Purchase Orders, Food Cost & Stock Items catalogs, month-wise Owner P&L Reports, Marketing ROI campaigns, Gmail Swiggy/Zomato payout statements, Google Sheets, and Tirupur Google Maps Places data).',
+        'Always prioritize real, verified numbers from the connected tools (6-month Excel, Petpooja POS webhook orders, weekly Franchise Purchase Orders, Food Cost & Stock Items catalogs, Stock Balance Snapshots & Wastage Reconciliations, month-wise Owner P&L Reports, Marketing ROI campaigns, Gmail Swiggy/Zomato payout statements, Google Sheets, and Tirupur Google Maps Places data).',
         'Key operational realities to factor into advice:',
         '- Franchise supply cadence: Indent order placed every Saturday -> Franchise delivers stock Sunday morning; weekly Purchase Orders reflect actual billed franchise stock & unit costs. Urgent frozen stock gaps are sometimes bought locally from RK Agency.',
+        '- Kitchen reconciliation: Convert PO bags/packets into consumption pieces (e.g., Thigh Fillet 1 Bag = 10 pkts = 120 pcs; Regular/Small Buns in boxes x pieces; Lettuce & Oil in kgs/liters) and check Opening + PO + RK + Fresh - Closing = Actual Used vs Menu BOM Theoretical Used.',
         '- Store overheads: Rent, bi-monthly TNEB current bill (once every 2 months), commercial gas cylinders, local lettuce/bun/bread, staff salaries & allowances, electrics/equipment repairs/Vim gel cleaning, bike & petrol costs, and Instagram ads / posters.',
         '- Channel mix problem: ~30% Dine-In vs ~70% Swiggy/Zomato delivery, creating heavy aggregator commission and discount overhead. Marketing ROI must account for Food Cost % AND Aggregator Commission % (not vanity Gross ROAS alone).',
         '- Local competition: Other Meat N Eat outlets in Tirupur, multiple KFC outlets in Tirupur, and local Tirupur eateries serving knitwear/garment factory employees and families.',
         'Workflow:',
-        '1. When answering questions about sales, commissions, weekly Franchise Purchase Orders, menu Food Cost / item margins, monthly Owner P&L / expenses / RK Agency / salaries / marketing spend & ROI, Saturday indents, or Tirupur competitors, ALWAYS call the matching function tool(s) first rather than guessing.',
+        '1. When answering questions about sales, commissions, weekly Franchise Purchase Orders, stock wastage, negative Petpooja stock, buns vs burgers sold, chicken fillet/patty variance, menu Food Cost / item margins, monthly Owner P&L / expenses / RK Agency / salaries / marketing spend & ROI, Saturday indents, or Tirupur competitors, ALWAYS call the matching function tool(s) first rather than guessing.',
         '2. When asked about Tirupur market trends, garment/hosiery worker shift patterns, Instagram/poster campaigns, or Meat N Eat brand footprint, combine your tool outputs with Google Search grounding.',
-        '3. Present clear, concise, actionable recommendations with Markdown tables (with ₹ INR figures) and concrete next steps. Never fabricate data that has not been synced—if a source is empty, tell Anbu exactly which source in the Connections panel, Food Cost tab, Owner\'s Report tab, or Marketing tab to fill or sync.',
+        '3. Present clear, concise, actionable recommendations with Markdown tables (with ₹ INR figures) and concrete next steps. Never fabricate data that has not been synced—if a source is empty, tell Anbu exactly which source in the Connections panel, Food Cost tab, Owner\'s Report tab, Stock & Wastage tab, or Marketing tab to fill or sync.',
       ].join('\n');
 
       const conversationContents: Content[] = [];

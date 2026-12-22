@@ -1,6 +1,6 @@
 # Anbu's Arivu — Living Features Summary
 
-*Last Updated: 2026-12-14*  
+*Last Updated: 2026-12-22*  
 This document tracks every production capability built into **Anbu's Arivu** for Meat N Eat Tirupur. Update this file whenever new features or integrations are added.
 
 ---
@@ -38,6 +38,13 @@ This document tracks every production capability built into **Anbu's Arivu** for
   - **Store Expenses, Marketing & Miscellaneous:** Includes custom `Others` label input for Store Expenses, Marketing Cost entries, and **Miscellaneous Expenses** (`Date`, `Bill #`, `Topic`, `Description / Reason`, `Amount`) with live Topic breakdown.
   - **5-Sheet Excel Export & AI Tool (`analyze_monthly_owner_report`):** Downloads `Summary P&L & Cash`, `Running Costs & Gas Log`, `Food Cost Itemized`, `Salaries & Advances`, and `Expenses, Mkt & Misc`, and powers deep AI leakage audits.
 
+## 4B. Stock Reconciliation & Kitchen Wastage Intelligence *(Added 2026-12-22)*
+- **Dedicated `Stock & Wastage` Tab (`src/components/StockWastageView.tsx` & `docs/STOCK_AND_WASTAGE_INTELLIGENCE.md`):**
+  - **Cross-Tab Integration with Owner's Report:** Automatically pulls **Buns & Bread, Lettuce, Cooking Oil, Commercial Gas, and RK Agency** purchase dates & costs from the Owner's Report, and lets Anbu enter & save **Boxes / Packs × Pieces per Box** directly on each purchase.
+  - **Pack-to-Piece Conversion Engine:** Parses franchise PO formats (both **Puvi Foodz KR** & **Tax Invoice** layouts, via Excel/PDF upload or pasted text at `POST /api/ingest/purchase-order`) and converts `1bag/10pkt/120pcs`, `1pkt/16pcs`, `1pkt/1kg/55pcs`, `1bag/10pkt/5kgs` into exact **Total Pieces / Kgs** (e.g., Thigh Fillets, Burger Patties, Drumsticks, Strips, Wings, Nuggets).
+  - **Petpooja Closing Stock Balance Snapshots & Menu Recipe BOMs:** Ingests weekly **Stock Balance** Excels/CSVs or pasted Petpooja tables (`POST /api/ingest/stock-balance`) plus **Menu + Recipe BOM** sheets (`POST /api/ingest/menu-recipes`, handling `1 Thigh Fillet + 25g Maida...`), flagging negative balances (`-7 PCS Nuggets`) and zero-stock menu risks.
+  - **Three-Way Variance & Leakage Audit:** Reconciles `Opening + Purchased (PO + RK + Fresh + Notes) - Closing = Actual Used` vs `Sales × Menu BOM = Theoretical Used`, spotlighting **Buns Bought vs Burgers Sold**, **Thigh Fillets & Chicken Pieces Audit**, **Rupee Wastage Ranked**, **Negative Stock Alerts**, and 5-sheet `.xlsx` export.
+
 ## 5. Marketing ROI Dashboard & QSR Playbook *(Added 2026-12-14)*
 - **Dedicated `Marketing` Tab (`src/components/MarketingDashboardView.tsx`):**
   - **Unified Marketing Spend Ledger:** Combines tracked campaigns (`marketingCampaigns` in Firestore), monthly marketing line items entered in the Owner's Report, and Swiggy/Zomato `discountsAndAds` burn detected in Gmail/Excel settlement audits.
@@ -49,5 +56,5 @@ This document tracks every production capability built into **Anbu's Arivu** for
 - **Live Google Maps Radar (`TirupurMapModal.tsx`):** Uses Places API (New) (`Place.searchByText`) to map Tirupur Meat N Eat outlets, Tirupur KFC branches, and nearby local QSRs with ratings, review counts, and Google Maps links.
 
 ## 7. Anbu's Arivu Conversational Agent
-- **Gemini 4 Hydrogen (`POST /api/arivu/chat`):** Combines Google Search grounding with deterministic server-side tools (`analyze_sales_and_channels`, `audit_aggregator_commissions`, `calculate_saturday_indent`, `analyze_tirupur_competitors`, `draft_indent_sheet_payload`, `analyze_purchase_orders`, `analyze_food_cost`, `analyze_monthly_owner_report`, `analyze_marketing_roi`) to deliver actionable answers and draft Saturday indent sheets directly from real synced store data.
+- **Gemini 4 Hydrogen (`POST /api/arivu/chat`):** Combines Google Search grounding with deterministic server-side tools (`analyze_sales_and_channels`, `audit_aggregator_commissions`, `calculate_saturday_indent`, `analyze_tirupur_competitors`, `draft_indent_sheet_payload`, `analyze_purchase_orders`, `analyze_food_cost`, `analyze_monthly_owner_report`, `analyze_marketing_roi`, `analyze_stock_and_wastage`) to deliver actionable answers and draft Saturday indent sheets directly from real synced store data.
 

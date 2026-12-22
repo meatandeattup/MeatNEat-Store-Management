@@ -3,11 +3,21 @@ import type {
   CommissionAudit,
   FoodCostCatalog,
   FoodCostItem,
+  MenuRecipeItem,
   PurchaseOrder,
   PurchaseOrderItem,
   SalesBatch,
+  StockBalanceItem,
+  StockBalanceSnapshot,
   TopItemMetric,
 } from '../src/types/arivu.ts';
+import {
+  canonicalizeRawMaterialKey,
+  extractRecipeIngredientsFromText,
+  KNOWN_SKU_RATES_INR,
+  parseClosingStockText,
+  parsePackSpecFromSkuName,
+} from '../src/lib/stockReconciliation.ts';
 
 function toNumber(val: unknown): number {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
@@ -416,7 +426,17 @@ export function parsePurchaseOrderWorkbook(
     for (let r = 0; r < Math.min(25, rawMatrix.length); r++) {
       const norm = rawMatrix[r].map(normalizeHeader);
       const hasItemCol =
-        findColumnIndex(norm, ['item name', 'item', 'product', 'description', 'particulars', 'material', 'sku name']) !== -1;
+        findColumnIndex(norm, [
+          'raw material',
+          'description of goods',
+          'item name',
+          'item',
+          'product',
+          'description',
+          'particulars',
+          'material',
+          'sku name',
+        ]) !== -1;
       const hasQtyCol =
         findColumnIndex(norm, ['qty', 'quantity', 'order qty', 'ordered qty', 'units', 'nos', 'pcs', 'kg']) !== -1;
       if (hasItemCol && hasQtyCol) {
@@ -428,18 +448,30 @@ export function parsePurchaseOrderWorkbook(
     if (headerIdx === -1) continue;
 
     const headersNorm = rawMatrix[headerIdx].map(normalizeHeader);
-    const itemCol = findColumnIndex(headersNorm, ['item name', 'item', 'product', 'description', 'particulars', 'material', 'sku name']);
-    const skuCol = findColumnIndex(headersNorm, ['sku', 'item code', 'code', 'hsn', 'material code']);
+    const itemCol = findColumnIndex(headersNorm, [
+      'raw material',
+      'description of goods',
+      'item name',
+      'item',
+      'product',
+      'description',
+      'particulars',
+      'material',
+      'sku name',
+    ]);
+    const skuCol = findColumnIndex(headersNorm, ['sku', 'item code', 'code', 'hsn sac', 'hsn', 'material code']);
     const catCol = findColumnIndex(headersNorm, ['category', 'group', 'department']);
     const qtyCol = findColumnIndex(headersNorm, ['ordered qty', 'order qty', 'qty', 'quantity', 'units', 'nos', 'pcs']);
     const unitCol = findColumnIndex(headersNorm, ['uom', 'unit', 'pack']);
     const rateCol = findColumnIndex(headersNorm, ['unit price', 'rate', 'price', 'cost', 'mrp', 'basic rate']);
     const taxCol = findColumnIndex(headersNorm, ['gst', 'tax', 'vat', 'igst', 'cgst']);
-    const totalCol = findColumnIndex(headersNorm, ['line total', 'total amount', 'net amount', 'amount', 'total', 'value']);
+    const totalCol = findColumnIndex(headersNorm, ['line total', 'total amount', 'net amount', 'amt', 'amount', 'total', 'value']);
 
     for (let r = headerIdx + 1; r < rawMatrix.length; r++) {
       const row = rawMatrix[r];
-      const rawName = String(row[itemCol] ?? '').trim();
+      const rawNameRaw = String(row[itemCol] ?? '').trim();
+      const embeddedCatMatch = rawNameRaw.match(/\[Category:\s*([^\]]+)\]/i);
+      const rawName = rawNameRaw.replace(/\[Category:[^\]]+\]/gi, '').replace(/\s+/g, ' ').trim();
       const lowerName = rawName.toLowerCase();
       if (!rawName) continue;
 
@@ -463,10 +495,15 @@ export function parsePurchaseOrderWorkbook(
 
       if (qty === 0 && lineTotal === 0) continue;
 
+      const resolvedCategory =
+        catCol !== -1
+          ? String(row[catCol] ?? '').trim()
+          : embeddedCatMatch?.[1]?.trim() || 'Supply';
+
       items.push({
         itemName: rawName.slice(0, 100),
         sku: skuCol !== -1 ? String(row[skuCol] ?? '').trim().slice(0, 40) : '',
-        category: catCol !== -1 ? String(row[catCol] ?? 'Supply').trim().slice(0, 40) || 'Supply' : 'Supply',
+        category: (resolvedCategory || 'Supply').slice(0, 40),
         orderedQty: Math.round(qty * 100) / 100,
         unit: unitCol !== -1 ? String(row[unitCol] ?? 'units').trim().slice(0, 24) || 'units' : 'units',
         unitPrice: Math.round(unitPrice * 100) / 100,
@@ -860,4 +897,222 @@ export function parseFoodCostWorkbook(
     rawCsvText,
     sheetNames,
   };
+}
+
+export function parseStockBalanceWorkbook(
+  buffer: Buffer,
+  fileName: string
+): {
+  snapshot: Omit<StockBalanceSnapshot, 'id' | 'ownerUid' | 'createdAtMs'> | null;
+  rawCsvText: string;
+  sheetNames: string[];
+} {
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+  const rawCsvText = workbookToCsvText(buffer);
+  const sheetNames = workbook.SheetNames;
+
+  let snapshotDate = '';
+  const items: StockBalanceItem[] = [];
+  const seenKeys = new globalThis.Set<string>();
+
+  for (const sheetName of sheetNames) {
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) continue;
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (rawMatrix.length < 2) continue;
+
+    for (let r = 0; r < Math.min(10, rawMatrix.length); r++) {
+      const rowStr = rawMatrix[r].map((c) => String(c ?? '').trim()).join(' ');
+      if (!snapshotDate) {
+        const dtMatch = rowStr.match(/(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})/);
+        if (dtMatch) snapshotDate = formatExcelDate(dtMatch[1]);
+      }
+    }
+
+    let headerIdx = -1;
+    for (let r = 0; r < Math.min(20, rawMatrix.length); r++) {
+      const norm = rawMatrix[r].map(normalizeHeader);
+      const hasRaw =
+        findColumnIndex(norm, ['raw material', 'stock item', 'item name', 'material', 'item']) !== -1;
+      const hasStockCol =
+        findColumnIndex(norm, [
+          'closing stock',
+          'closing',
+          'update stock for purchase unit',
+          'purchase unit',
+          'current stock',
+          'stock',
+        ]) !== -1;
+      if (hasRaw && hasStockCol) {
+        headerIdx = r;
+        break;
+      }
+    }
+
+    if (headerIdx === -1) continue;
+
+    const headersNorm = rawMatrix[headerIdx].map(normalizeHeader);
+    const catCol = findColumnIndex(headersNorm, ['category', 'group', 'department']);
+    const rawCol = findColumnIndex(headersNorm, ['raw material', 'stock item', 'item name', 'material', 'item']);
+    const closingCol = findColumnIndex(headersNorm, ['closing stock', 'closing', 'current stock', 'balance']);
+    const purQtyCol = findColumnIndex(headersNorm, ['update stock for purchase unit', 'purchase qty', 'pur qty']);
+    const purUnitCol = findColumnIndex(headersNorm, ['purchase unit', 'pur unit']);
+    const consQtyCol = findColumnIndex(headersNorm, ['update stock for consumption unit', 'consumption qty', 'cons qty']);
+    const consUnitCol = findColumnIndex(headersNorm, ['consumption unit', 'cons unit']);
+    const skuCol = findColumnIndex(headersNorm, ['barcode sku id', 'barcode', 'sku id', 'sku']);
+
+    for (let r = headerIdx + 1; r < rawMatrix.length; r++) {
+      const row = rawMatrix[r];
+      const rawMaterial = String(row[rawCol] ?? '').trim();
+      if (!rawMaterial || rawMaterial.toLowerCase() === 'test' || rawMaterial.toLowerCase() === 'total') {
+        continue;
+      }
+      const category = catCol !== -1 ? String(row[catCol] ?? '').trim() || 'Commissary' : 'Commissary';
+      const closingText = closingCol !== -1 ? String(row[closingCol] ?? '').trim() : '';
+      const purchaseQty = purQtyCol !== -1 ? toNumber(row[purQtyCol]) : 0;
+      const purchaseUnit = purUnitCol !== -1 ? String(row[purUnitCol] ?? '').trim() : '';
+      const consumptionQty = consQtyCol !== -1 ? toNumber(row[consQtyCol]) : 0;
+      const consumptionUnit = consUnitCol !== -1 ? String(row[consUnitCol] ?? '').trim() : '';
+      const skuCode = skuCol !== -1 ? String(row[skuCol] ?? '').trim() : '';
+
+      const canonicalKey = canonicalizeRawMaterialKey(rawMaterial);
+      const packSpec = parsePackSpecFromSkuName(rawMaterial, purchaseUnit, consumptionUnit);
+      const { totalBaseUnits, isNegative } = parseClosingStockText(
+        closingText,
+        purchaseUnit,
+        purchaseQty,
+        consumptionUnit,
+        consumptionQty,
+        packSpec
+      );
+
+      const known = KNOWN_SKU_RATES_INR[canonicalKey];
+      const unitCostInr = known ? Math.round((known.packRate / known.factor) * 100) / 100 : 0;
+
+      const dedupeKey = `${canonicalKey}::${skuCode || rawMaterial.toLowerCase()}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      items.push({
+        category: category.slice(0, 60),
+        rawMaterial: rawMaterial.slice(0, 140),
+        canonicalKey,
+        skuCode: skuCode.slice(0, 48),
+        closingText: closingText.slice(0, 64),
+        purchaseQty,
+        purchaseUnit: (purchaseUnit || packSpec.purchaseUnitHint).slice(0, 20),
+        consumptionQty,
+        consumptionUnit: (consumptionUnit || packSpec.baseUnit).slice(0, 20),
+        packConversionFactor: packSpec.baseUnitsPerPurchaseUnit,
+        totalBaseUnits,
+        baseUnit: packSpec.baseUnit,
+        unitCostInr,
+        estimatedValueInr: Math.round(totalBaseUnits * unitCostInr * 100) / 100,
+        isNegative,
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    return { snapshot: null, rawCsvText, sheetNames };
+  }
+
+  const bounded = items.slice(0, 180);
+  return {
+    snapshot: {
+      label: fileName.replace(/\.[^.]+$/, '').slice(0, 140),
+      snapshotDate: snapshotDate || new Date().toISOString().slice(0, 10),
+      sourceType: 'excel',
+      itemCount: bounded.length,
+      negativeStockCount: bounded.filter((i) => i.isNegative).length,
+      zeroStockCount: bounded.filter((i) => i.totalBaseUnits === 0).length,
+      totalEstimatedValue:
+        Math.round(bounded.reduce((s, i) => s + Math.max(0, i.estimatedValueInr), 0) * 100) / 100,
+      items: bounded,
+    },
+    rawCsvText,
+    sheetNames,
+  };
+}
+
+export function parseMenuRecipesWorkbook(
+  buffer: Buffer,
+  _fileName: string
+): {
+  recipes: MenuRecipeItem[];
+  rawCsvText: string;
+  sheetNames: string[];
+} {
+  const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: false });
+  const rawCsvText = workbookToCsvText(buffer);
+  const sheetNames = workbook.SheetNames;
+
+  const recipes: MenuRecipeItem[] = [];
+  const seen = new globalThis.Set<string>();
+
+  for (const sheetName of sheetNames) {
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) continue;
+    const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    if (rawMatrix.length < 2) continue;
+
+    let headerIdx = -1;
+    for (let r = 0; r < Math.min(20, rawMatrix.length); r++) {
+      const norm = rawMatrix[r].map(normalizeHeader);
+      const hasMenu =
+        findColumnIndex(norm, ['menu item', 'item name', 'dish name', 'dish', 'product name', 'item']) !== -1;
+      const hasRecipeOrPrice =
+        findColumnIndex(norm, ['recipe', 'ingredients', 'key ingredients', 'selling price', 'po cost', 'food cost']) !== -1;
+      if (hasMenu && hasRecipeOrPrice) {
+        headerIdx = r;
+        break;
+      }
+    }
+
+    if (headerIdx === -1) continue;
+
+    const headersNorm = rawMatrix[headerIdx].map(normalizeHeader);
+    const catCol = findColumnIndex(headersNorm, ['category', 'menu category', 'section', 'group']);
+    const itemCol = findColumnIndex(headersNorm, ['menu item', 'item name', 'dish name', 'dish', 'product name', 'item']);
+    const typeCol = findColumnIndex(headersNorm, ['type', 'veg non veg', 'food type']);
+    const sellCol = findColumnIndex(headersNorm, ['selling price', 'menu price', 'sale price', 'price']);
+    const recipeCol = findColumnIndex(headersNorm, ['recipe', 'ingredients', 'key ingredients', 'bom', 'preparation']);
+    const poCostCol = findColumnIndex(headersNorm, ['po ingredient cost', 'po cost', 'food cost', 'recipe cost']);
+    const nonPoCol = findColumnIndex(headersNorm, ['non po', 'non po est', 'non po stock']);
+
+    for (let r = headerIdx + 1; r < rawMatrix.length; r++) {
+      const row = rawMatrix[r];
+      const menuItem = String(row[itemCol] ?? '').trim();
+      if (!menuItem || menuItem.length < 2) continue;
+      if (seen.has(menuItem.toLowerCase())) continue;
+      seen.add(menuItem.toLowerCase());
+
+      const category = catCol !== -1 ? String(row[catCol] ?? 'Menu').trim() || 'Menu' : 'Menu';
+      const typeRaw = typeCol !== -1 ? String(row[typeCol] ?? '').toLowerCase() : '';
+      const itemType: MenuRecipeItem['itemType'] =
+        typeRaw.includes('bev') || category.toLowerCase().includes('drink') || category.toLowerCase().includes('shake')
+          ? 'Beverage'
+          : typeRaw.includes('veg') && !typeRaw.includes('non')
+            ? 'Veg'
+            : 'Non-Veg';
+      const sellingPrice = sellCol !== -1 ? Math.max(0, toNumber(row[sellCol])) : 0;
+      const recipeText = recipeCol !== -1 ? String(row[recipeCol] ?? '').trim() : '';
+      const poIngredientCost = poCostCol !== -1 ? Math.max(0, toNumber(row[poCostCol])) : 0;
+      const nonPoStockEstimate = nonPoCol !== -1 ? Math.max(0, toNumber(row[nonPoCol])) : 0;
+
+      recipes.push({
+        id: `rec_${recipes.length + 1}_${menuItem.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}`,
+        menuItem: menuItem.slice(0, 100),
+        category: category.slice(0, 48),
+        itemType,
+        sellingPrice: Math.round(sellingPrice * 100) / 100,
+        recipeText: recipeText.slice(0, 260),
+        poIngredientCost: Math.round(poIngredientCost * 100) / 100,
+        nonPoStockEstimate: Math.round(nonPoStockEstimate * 100) / 100,
+        ingredients: extractRecipeIngredientsFromText(`${menuItem} ${recipeText}`),
+      });
+    }
+  }
+
+  return { recipes: recipes.slice(0, 160), rawCsvText, sheetNames };
 }

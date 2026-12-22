@@ -33,6 +33,8 @@ import type {
   OutletProfile,
   PurchaseOrder,
   SalesBatch,
+  StockBalanceSnapshot,
+  StockReconciliationReport,
 } from '../types/arivu';
 
 const app = initializeApp(firebaseConfig);
@@ -242,6 +244,8 @@ export async function loadOutletWorkspaceData(outletId: string, ownerUid: string
     const foodCostPath = `outlets/${outletId}/foodCostCatalogs`;
     const monthlyReportsPath = `outlets/${outletId}/monthlyReports`;
     const marketingCampaignsPath = `outlets/${outletId}/marketingCampaigns`;
+    const stockSnapshotsPath = `outlets/${outletId}/stockSnapshots`;
+    const stockReconciliationsPath = `outlets/${outletId}/stockReconciliations`;
 
     const [
       batchesSnap,
@@ -252,6 +256,8 @@ export async function loadOutletWorkspaceData(outletId: string, ownerUid: string
       foodCostSnap,
       reportsSnap,
       campaignsSnap,
+      stockSnapshotsSnap,
+      stockReconciliationsSnap,
     ] = await Promise.all([
       getDocs(
         query(
@@ -307,6 +313,20 @@ export async function loadOutletWorkspaceData(outletId: string, ownerUid: string
           collection(db, marketingCampaignsPath),
           where('ownerUid', '==', ownerUid),
           limit(60)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, stockSnapshotsPath),
+          where('ownerUid', '==', ownerUid),
+          limit(24)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, stockReconciliationsPath),
+          where('ownerUid', '==', ownerUid),
+          limit(24)
         )
       ),
     ]);
@@ -607,6 +627,50 @@ export async function loadOutletWorkspaceData(outletId: string, ownerUid: string
       })
       .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
 
+    const stockSnapshots: StockBalanceSnapshot[] = stockSnapshotsSnap.docs
+      .map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          ownerUid: String(x.ownerUid),
+          label: String(x.label || 'Stock Balance'),
+          snapshotDate: String(x.snapshotDate || ''),
+          sourceType: (x.sourceType === 'paste' ? 'paste' : 'excel') as StockBalanceSnapshot['sourceType'],
+          itemCount: Number(x.itemCount || 0),
+          negativeStockCount: Number(x.negativeStockCount || 0),
+          zeroStockCount: Number(x.zeroStockCount || 0),
+          totalEstimatedValue: Number(x.totalEstimatedValue || 0),
+          items: Array.isArray(x.items) ? x.items : [],
+          createdAtMs: x.createdAt?.toMillis?.() ?? Date.now(),
+        };
+      })
+      .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+
+    const stockReconciliations: StockReconciliationReport[] = stockReconciliationsSnap.docs
+      .map((d) => {
+        const x = d.data();
+        return {
+          id: d.id,
+          ownerUid: String(x.ownerUid),
+          periodLabel: String(x.periodLabel || d.id),
+          monthKey: String(x.monthKey || ''),
+          startDate: String(x.startDate || ''),
+          endDate: String(x.endDate || ''),
+          openingSnapshotId: String(x.openingSnapshotId || ''),
+          closingSnapshotId: String(x.closingSnapshotId || ''),
+          freshEntries: Array.isArray(x.freshEntries) ? x.freshEntries : [],
+          menuRecipes: Array.isArray(x.menuRecipes) ? x.menuRecipes : [],
+          soldItems: Array.isArray(x.soldItems) ? x.soldItems : [],
+          totalWastageValueInr: Number(x.totalWastageValueInr || 0),
+          bunVariancePcs: Number(x.bunVariancePcs || 0),
+          thighFilletVariancePcs: Number(x.thighFilletVariancePcs || 0),
+          notes: String(x.notes || ''),
+          createdAtMs: x.createdAt?.toMillis?.() ?? Date.now(),
+          updatedAtMs: x.updatedAt?.toMillis?.() ?? Date.now(),
+        };
+      })
+      .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0));
+
     return {
       salesBatches,
       commissionAudits,
@@ -616,6 +680,8 @@ export async function loadOutletWorkspaceData(outletId: string, ownerUid: string
       foodCostCatalogs,
       monthlyReports,
       marketingCampaigns,
+      stockSnapshots,
+      stockReconciliations,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `outlets/${outletId}`);
@@ -1285,3 +1351,180 @@ export async function deleteMarketingCampaign(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function saveStockBalanceSnapshot(
+  outletId: string,
+  ownerUid: string,
+  snapshot: Omit<StockBalanceSnapshot, 'id' | 'ownerUid' | 'createdAtMs'>
+): Promise<StockBalanceSnapshot> {
+  const path = `outlets/${outletId}/stockSnapshots`;
+  try {
+    const cleanItems = (snapshot.items || []).slice(0, 180).map((it) => ({
+      category: String(it.category || 'Commissary').slice(0, 60),
+      rawMaterial: String(it.rawMaterial || 'Item').slice(0, 140),
+      canonicalKey: String(it.canonicalKey || 'item').slice(0, 80),
+      skuCode: String(it.skuCode || '').slice(0, 48),
+      closingText: String(it.closingText || '').slice(0, 64),
+      purchaseQty: Number(it.purchaseQty) || 0,
+      purchaseUnit: String(it.purchaseUnit || 'Pac').slice(0, 20),
+      consumptionQty: Number(it.consumptionQty) || 0,
+      consumptionUnit: String(it.consumptionUnit || 'pcs').slice(0, 20),
+      packConversionFactor: Math.max(0.01, Number(it.packConversionFactor) || 1),
+      totalBaseUnits: Number(it.totalBaseUnits) || 0,
+      baseUnit: (it.baseUnit === 'kgs' ? 'kgs' : 'pcs') as 'pcs' | 'kgs',
+      unitCostInr: Math.max(0, Number(it.unitCostInr) || 0),
+      estimatedValueInr: Number(it.estimatedValueInr) || 0,
+      isNegative: Boolean(it.isNegative),
+    }));
+
+    const payload = {
+      ownerUid,
+      label: String(snapshot.label || 'Stock Balance').slice(0, 160),
+      snapshotDate: String(snapshot.snapshotDate || new Date().toISOString().slice(0, 10)).slice(0, 32),
+      sourceType: (snapshot.sourceType === 'paste' ? 'paste' : 'excel') as 'excel' | 'paste',
+      itemCount: cleanItems.length,
+      negativeStockCount: cleanItems.filter((i) => i.isNegative).length,
+      zeroStockCount: cleanItems.filter((i) => i.totalBaseUnits === 0).length,
+      totalEstimatedValue:
+        Math.round(cleanItems.reduce((s, i) => s + Math.max(0, i.estimatedValueInr), 0) * 100) /
+        100,
+      items: cleanItems,
+      createdAt: serverTimestamp(),
+    };
+
+    const ref = await addDoc(collection(db, path), payload);
+    return {
+      id: ref.id,
+      ...payload,
+      createdAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteStockBalanceSnapshot(
+  outletId: string,
+  snapshotId: string
+): Promise<void> {
+  const path = `outlets/${outletId}/stockSnapshots/${snapshotId}`;
+  try {
+    await deleteDoc(doc(db, 'outlets', outletId, 'stockSnapshots', snapshotId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveStockReconciliation(
+  outletId: string,
+  ownerUid: string,
+  audit: Omit<StockReconciliationReport, 'id' | 'ownerUid' | 'createdAtMs' | 'updatedAtMs'> & {
+    id?: string;
+  }
+): Promise<StockReconciliationReport> {
+  const collectionPath = `outlets/${outletId}/stockReconciliations`;
+  const cleanId = audit.id ? audit.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '';
+  const path = cleanId ? `${collectionPath}/${cleanId}` : collectionPath;
+  try {
+    const cleanFresh = (audit.freshEntries || []).slice(0, 80).map((f) => ({
+      id: String(f.id || '').slice(0, 48),
+      purchaseDate: String(f.purchaseDate || '').slice(0, 20),
+      category: f.category,
+      itemName: String(f.itemName || '').slice(0, 80),
+      boxesCount: Math.max(0, Number(f.boxesCount) || 0),
+      unitsPerBox: Math.max(0, Number(f.unitsPerBox) || 0),
+      totalBaseUnits: Math.max(0, Number(f.totalBaseUnits) || 0),
+      baseUnit: f.baseUnit,
+      amount: Math.max(0, Number(f.amount) || 0),
+      source: f.source,
+      notes: String(f.notes || '').slice(0, 120),
+    }));
+
+    const cleanRecipes = (audit.menuRecipes || []).slice(0, 140).map((r) => ({
+      id: String(r.id || '').slice(0, 48),
+      menuItem: String(r.menuItem || '').slice(0, 100),
+      category: String(r.category || 'Menu').slice(0, 48),
+      itemType: r.itemType,
+      sellingPrice: Math.max(0, Number(r.sellingPrice) || 0),
+      recipeText: String(r.recipeText || '').slice(0, 240),
+      poIngredientCost: Math.max(0, Number(r.poIngredientCost) || 0),
+      nonPoStockEstimate: Math.max(0, Number(r.nonPoStockEstimate) || 0),
+      ingredients: (r.ingredients || []).slice(0, 12).map((ing) => ({
+        rawMaterialKey: String(ing.rawMaterialKey || '').slice(0, 64),
+        displayLabel: String(ing.displayLabel || '').slice(0, 64),
+        qtyPerServing: Math.max(0, Number(ing.qtyPerServing) || 0),
+        unit: (ing.unit === 'kgs' ? 'kgs' : 'pcs') as 'pcs' | 'kgs',
+        isPoItem: Boolean(ing.isPoItem),
+      })),
+    }));
+
+    const cleanSold = (audit.soldItems || []).slice(0, 140).map((s) => ({
+      menuItem: String(s.menuItem || '').slice(0, 100),
+      category: String(s.category || 'Menu').slice(0, 48),
+      qtySold: Math.max(0, Math.round(Number(s.qtySold) || 0)),
+    }));
+
+    const cleanMonth = /^\d{4}-\d{2}$/.test(audit.monthKey)
+      ? audit.monthKey
+      : new Date().toISOString().slice(0, 7);
+
+    const editable = {
+      periodLabel: String(audit.periodLabel || 'Weekly Audit').trim().slice(0, 80) || 'Weekly Audit',
+      monthKey: cleanMonth,
+      startDate: String(audit.startDate || '').slice(0, 20),
+      endDate: String(audit.endDate || '').slice(0, 20),
+      openingSnapshotId: String(audit.openingSnapshotId || '').slice(0, 128),
+      closingSnapshotId: String(audit.closingSnapshotId || '').slice(0, 128),
+      freshEntries: cleanFresh,
+      menuRecipes: cleanRecipes,
+      soldItems: cleanSold,
+      totalWastageValueInr: Number(audit.totalWastageValueInr) || 0,
+      bunVariancePcs: Number(audit.bunVariancePcs) || 0,
+      thighFilletVariancePcs: Number(audit.thighFilletVariancePcs) || 0,
+      notes: String(audit.notes || '').slice(0, 2000),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (cleanId) {
+      const ref = doc(db, 'outlets', outletId, 'stockReconciliations', cleanId);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await updateDoc(ref, editable);
+        return {
+          id: cleanId,
+          ownerUid,
+          ...editable,
+          updatedAtMs: Date.now(),
+        };
+      }
+      await setDoc(ref, {
+        ownerUid,
+        ...editable,
+        createdAt: serverTimestamp(),
+      });
+      return {
+        id: cleanId,
+        ownerUid,
+        ...editable,
+        createdAtMs: Date.now(),
+        updatedAtMs: Date.now(),
+      };
+    }
+
+    const ref = await addDoc(collection(db, collectionPath), {
+      ownerUid,
+      ...editable,
+      createdAt: serverTimestamp(),
+    });
+    return {
+      id: ref.id,
+      ownerUid,
+      ...editable,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

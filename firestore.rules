@@ -472,6 +472,99 @@ service cloud.firestore {
       data.updatedAt is timestamp;
     }
 
+    function isValidStockBalanceSnapshot(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'label',
+        'snapshotDate',
+        'sourceType',
+        'itemCount',
+        'negativeStockCount',
+        'zeroStockCount',
+        'totalEstimatedValue',
+        'items',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'label',
+        'snapshotDate',
+        'sourceType',
+        'itemCount',
+        'negativeStockCount',
+        'zeroStockCount',
+        'totalEstimatedValue',
+        'items',
+        'createdAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.label is string && data.label.size() >= 1 && data.label.size() <= 160 &&
+      data.snapshotDate is string && data.snapshotDate.size() <= 32 &&
+      data.sourceType in ['excel', 'paste'] &&
+      data.itemCount is int && data.itemCount >= 0 &&
+      data.negativeStockCount is int && data.negativeStockCount >= 0 &&
+      data.zeroStockCount is int && data.zeroStockCount >= 0 &&
+      data.totalEstimatedValue is number &&
+      data.items is list && data.items.size() <= 180 &&
+      (data.items.size() == 0 || data.items[0] is map) &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidStockReconciliation(data) {
+      return data.keys().hasAll([
+        'ownerUid',
+        'periodLabel',
+        'monthKey',
+        'startDate',
+        'endDate',
+        'openingSnapshotId',
+        'closingSnapshotId',
+        'freshEntries',
+        'menuRecipes',
+        'soldItems',
+        'totalWastageValueInr',
+        'bunVariancePcs',
+        'thighFilletVariancePcs',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerUid',
+        'periodLabel',
+        'monthKey',
+        'startDate',
+        'endDate',
+        'openingSnapshotId',
+        'closingSnapshotId',
+        'freshEntries',
+        'menuRecipes',
+        'soldItems',
+        'totalWastageValueInr',
+        'bunVariancePcs',
+        'thighFilletVariancePcs',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerUid is string && data.ownerUid == request.auth.uid && data.ownerUid.size() <= 128 &&
+      data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 80 &&
+      data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$') &&
+      data.startDate is string && data.startDate.size() <= 20 &&
+      data.endDate is string && data.endDate.size() <= 20 &&
+      data.openingSnapshotId is string && data.openingSnapshotId.size() <= 128 &&
+      data.closingSnapshotId is string && data.closingSnapshotId.size() <= 128 &&
+      data.freshEntries is list && data.freshEntries.size() <= 80 &&
+      data.menuRecipes is list && data.menuRecipes.size() <= 140 &&
+      data.soldItems is list && data.soldItems.size() <= 140 &&
+      data.totalWastageValueInr is number &&
+      data.bunVariancePcs is number &&
+      data.thighFilletVariancePcs is number &&
+      data.notes is string && data.notes.size() <= 2000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
     match /outlets/{outletId} {
       allow get: if isValidId(outletId) && isSignedIn() && (
         (resource == null && outletId == 'mne_' + request.auth.uid) ||
@@ -651,6 +744,47 @@ service cloud.firestore {
             'updatedAt'
           ]);
         allow delete: if isValidId(outletId) && isValidId(campaignId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /stockSnapshots/{snapshotId} {
+        allow get: if isValidId(outletId) && isValidId(snapshotId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(snapshotId) && isOutletOwner(outletId) &&
+          isValidStockBalanceSnapshot(incoming()) &&
+          incoming().createdAt == request.time;
+        allow delete: if isValidId(outletId) && isValidId(snapshotId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+      }
+
+      match /stockReconciliations/{auditId} {
+        allow get: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow list: if isValidId(outletId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) &&
+          isValidStockReconciliation(incoming()) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) &&
+          existing().ownerUid == request.auth.uid &&
+          isValidStockReconciliation(incoming()) &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'periodLabel',
+            'monthKey',
+            'startDate',
+            'endDate',
+            'openingSnapshotId',
+            'closingSnapshotId',
+            'freshEntries',
+            'menuRecipes',
+            'soldItems',
+            'totalWastageValueInr',
+            'bunVariancePcs',
+            'thighFilletVariancePcs',
+            'notes',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(outletId) && isValidId(auditId) && isOutletOwner(outletId) && existing().ownerUid == request.auth.uid;
       }
     }
   }

@@ -384,6 +384,106 @@ export interface MarketingCampaign {
   updatedAtMs?: number;
 }
 
+export type FreshStockCategory =
+  | 'bun_regular'
+  | 'bun_small'
+  | 'lettuce'
+  | 'cooking_oil'
+  | 'commercial_gas'
+  | 'other_fresh';
+
+export interface FreshStockEntry {
+  id: string;
+  purchaseDate: string;
+  category: FreshStockCategory;
+  itemName: string;
+  boxesCount: number;
+  unitsPerBox: number;
+  totalBaseUnits: number;
+  baseUnit: 'pcs' | 'kgs' | 'liters' | 'cylinders';
+  amount: number;
+  source: 'owner_report' | 'manual' | 'notes';
+  notes: string;
+}
+
+export interface StockBalanceItem {
+  category: string;
+  rawMaterial: string;
+  canonicalKey: string;
+  skuCode: string;
+  closingText: string;
+  purchaseQty: number;
+  purchaseUnit: string;
+  consumptionQty: number;
+  consumptionUnit: string;
+  packConversionFactor: number;
+  totalBaseUnits: number;
+  baseUnit: 'pcs' | 'kgs';
+  unitCostInr: number;
+  estimatedValueInr: number;
+  isNegative: boolean;
+}
+
+export interface StockBalanceSnapshot {
+  id: string;
+  ownerUid: string;
+  label: string;
+  snapshotDate: string;
+  sourceType: 'excel' | 'paste';
+  itemCount: number;
+  negativeStockCount: number;
+  zeroStockCount: number;
+  totalEstimatedValue: number;
+  items: StockBalanceItem[];
+  createdAtMs?: number;
+}
+
+export interface MenuRecipeIngredient {
+  rawMaterialKey: string;
+  displayLabel: string;
+  qtyPerServing: number;
+  unit: 'pcs' | 'kgs';
+  isPoItem: boolean;
+}
+
+export interface MenuRecipeItem {
+  id: string;
+  menuItem: string;
+  category: string;
+  itemType: 'Veg' | 'Non-Veg' | 'Beverage' | 'Other';
+  sellingPrice: number;
+  recipeText: string;
+  poIngredientCost: number;
+  nonPoStockEstimate: number;
+  ingredients: MenuRecipeIngredient[];
+}
+
+export interface SoldItemQuantity {
+  menuItem: string;
+  category: string;
+  qtySold: number;
+}
+
+export interface StockReconciliationReport {
+  id: string;
+  ownerUid: string;
+  periodLabel: string;
+  monthKey: string;
+  startDate: string;
+  endDate: string;
+  openingSnapshotId: string;
+  closingSnapshotId: string;
+  freshEntries: FreshStockEntry[];
+  menuRecipes: MenuRecipeItem[];
+  soldItems: SoldItemQuantity[];
+  totalWastageValueInr: number;
+  bunVariancePcs: number;
+  thighFilletVariancePcs: number;
+  notes: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
 export interface ArivuContextSnapshot {
   outlet: OutletProfile | null;
   salesBatches: SalesBatch[];
@@ -393,7 +493,10 @@ export interface ArivuContextSnapshot {
   foodCostCatalogs: FoodCostCatalog[];
   monthlyReports: MonthlyReport[];
   marketingCampaigns: MarketingCampaign[];
+  stockSnapshots: StockBalanceSnapshot[];
+  stockReconciliations: StockReconciliationReport[];
   competitorPlaces: CompetitorPlace[];
   petpoojaLiveOrders: PetpoojaOrder[];
   activeSheet: SheetPreview | null;
 }
+
